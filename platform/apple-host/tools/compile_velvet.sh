@@ -5,6 +5,10 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 work="${RUNNER_TEMP:-/tmp}/monday-velvet-build"
 mkdir -p "$work" ThirdParty
+# Exercise the same native bridge on the Mac before building either iOS target.
+xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
+  platform/apple-host/MondayIDHost/MondayLink.swift platform/apple-host/tools/LinkSmoke.swift -o "$work/test-link"
+"$work/test-link" platform/apple-host/MondayIDHost/MondayLink.js
 if [[ ! -d ThirdParty/onnxruntime.xcframework ]]; then
   curl --http1.1 -fsSL --retry 4 --retry-all-errors --connect-timeout 15 --max-time 240 https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.1/microsoft.ml.onnxruntime.1.22.1.nupkg -o "$work/ort.nupkg"
   echo "7b091e012dcfef2f9cc965f2252041101b1840c748ffbc1c18ba047bd6508b1c  $work/ort.nupkg" | shasum -a 256 -c -
@@ -25,6 +29,10 @@ fi
 for spec in simulator device; do
   if [[ "$spec" == simulator ]]; then dest='generic/platform=iOS Simulator'; else dest='generic/platform=iOS'; fi
   xcodebuild -project platform/apple-host/MondayIDHost.xcodeproj -scheme MondayIDHost -configuration Release -destination "$dest" -derivedDataPath "$work/$spec" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+done
+for app in "$work"/{device/Build/Products/Release-iphoneos,simulator/Build/Products/Release-iphonesimulator}/MondayIDHost.app; do
+  cmp "$app/MondayLink.js" platform/apple-host/MondayIDHost/MondayLink.js
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then test ! -f "$app/MondayMemory.json"; fi
 done
 mkdir -p "$work/package/Payload" "$root/velvet-build"
 ditto "$work/device/Build/Products/Release-iphoneos/MondayIDHost.app" "$work/package/Payload/MondayIDHost.app"

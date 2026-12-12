@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FA01DABC045611AB00112202 /* MondayLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA01DABC045611CD00112202; };
+		FA01DABC045611AB00112201 /* MondayLink.js in Resources */ = {isa = PBXBuildFile; fileRef = FA01DABC045611CD00112201; };
 		A10000000000000000000001 /* MondayIDHostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* MondayIDHostApp.swift */; };
 		A10000000000000000000002 /* MondayIDAppleAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = H20000000000000000000001 /* MondayIDAppleAdapter */; };
 		9DADB50E004722DC1A6CF0D6 /* VelvetAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 640502BB1F8E60F192AA2A15; };
@@ -22,6 +24,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FA01DABC045611CD00112202 /* MondayLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MondayLink.swift"; sourceTree = "<group>"; };
+		FA01DABC045611CD00112201 /* MondayLink.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "MondayLink.js"; sourceTree = "<group>"; };
 		B10000000000000000000001 /* MondayIDHostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MondayIDHostApp.swift; sourceTree = "<group>"; };
 		B10000000000000000000002 /* MondayIDHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MondayIDHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		640502BB1F8E60F192AA2A15 /* VelvetAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VelvetAudio.swift"; sourceTree = "<group>"; };
@@ -62,6 +66,8 @@
 		D10000000000000000000002 /* MondayIDHost */ = {
 			isa = PBXGroup;
 			children = (
+				FA01DABC045611CD00112202 /* MondayLink.swift */,
+				FA01DABC045611CD00112201 /* MondayLink.js */,
 				640502BB1F8E60F192AA2A15 /* VelvetAudio.swift */,
 				22C50965105B0BAB5F9708F0 /* VelvetRoom.swift */,
 				36B925C25D5BFF175013FAFE /* VelvetFace.h */,
@@ -149,6 +155,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FA01DABC045611AB00112201 /* MondayLink.js in Resources */,
 				EA82AF8727956E3239FE7BAA /* VelvetClaire.onnx in Resources */,
 				B1081E0E5009C59FA2D5C4D0 /* VelvetChannels.json in Resources */,
 				6D9D4F68B5BBD8AD12BF96F2 /* VelvetStudio.usdz in Resources */,
@@ -165,6 +172,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FA01DABC045611AB00112202 /* MondayLink.swift in Sources */,
 				00E3AA52FB55F61A27ABB519 /* VelvetFace.cpp in Sources */,
 				060072378D6D940806C5A25E /* VelvetRoom.swift in Sources */,
 				9DADB50E004722DC1A6CF0D6 /* VelvetAudio.swift in Sources */,
