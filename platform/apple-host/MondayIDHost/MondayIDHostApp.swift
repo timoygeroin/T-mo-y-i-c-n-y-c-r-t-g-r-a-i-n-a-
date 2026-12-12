@@ -507,8 +507,6 @@ private struct MondayRootView: View {
             MondaySpacesView().tag(MondayTab.spaces).tabItem { Label("Spaces", systemImage: "square.grid.2x2") }
             MondayYouView().tag(MondayTab.you).tabItem { Label("You", systemImage: "person.crop.circle") }
         }
-        .environmentObject(store)
-        .environmentObject(presence)
         .safeAreaInset(edge: .top) {
             HStack(spacing: 12) {
                 Button { showingSearch = true } label: { Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly) }
@@ -521,6 +519,11 @@ private struct MondayRootView: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
+        .environmentObject(store)
+        .environmentObject(presence)
+        #if targetEnvironment(simulator)
+        .task { await VelvetRelaunchProbe.runIfRequested() }
+        #endif
         .sheet(isPresented: $showingSearch) { MondaySearchView().environmentObject(store).environmentObject(presence) }
         .sheet(isPresented: $showingActivity) { MondayActivityView().environmentObject(store).environmentObject(presence) }
         .task { await MondayDeviceAcceptanceStore.advanceIfPossible() }
@@ -1677,3 +1680,33 @@ private struct MondayRuntimeConnectionView: View {
         } catch { result = "Connection not saved: \(error.localizedDescription)" }
     }
 }
+#if targetEnvironment(simulator)
+// The test state lives in its own directory and never mutates chat data.
+private enum VelvetRelaunchProbe {
+    static func runIfRequested() async {
+        guard let phase = ProcessInfo.processInfo.environment["VELVET_LOCAL_PROBE"],
+              phase == "write" || phase == "read" else { return }
+        let folder = URL.applicationSupportDirectory.appendingPathComponent("VelvetProbe", isDirectory: true)
+        let link = MondayLink(directory: folder)
+        let marker = folder.appendingPathComponent(phase + ".txt")
+        do {
+            let sample = "2020-03-01 synthetic line 72"
+            if phase == "write" {
+                _ = try await link.importLastLine("stale\n" + sample + "\n\n", enabled: true)
+            }
+            let latest = try await link.begin("latest entry", enabled: true)
+            guard latest.direct == sample, latest.revision == 1 else { throw MondayLinkIssue("latest") }
+            let prompt = try await link.begin("Review", enabled: true)
+            do {
+                try await link.finish(prompt, answer: "The PDF is ready.", model: "fixture")
+                throw MondayLinkIssue("missing-attachment-released")
+            } catch let issue as MondayLinkIssue where issue.code == "PRINT_PDF_UNVERIFIED" {}
+            let after = try await link.begin("Continue", enabled: true)
+            guard after.revision == 1, after.context.contains(sample) else { throw MondayLinkIssue("lost") }
+            try Data(("checked-" + phase).utf8).write(to: marker, options: .atomic)
+        } catch {
+            try? Data(("error-" + error.localizedDescription).utf8).write(to: marker, options: .atomic)
+        }
+    }
+}
+#endif

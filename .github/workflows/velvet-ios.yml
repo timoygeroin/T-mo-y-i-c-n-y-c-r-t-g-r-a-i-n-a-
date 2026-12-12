@@ -35,12 +35,17 @@ jobs:
           device="${{ steps.sim.outputs.device }}"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$RUNNER_TEMP/monday-velvet-build/simulator/Build/Products/Release-iphonesimulator/MondayIDHost.app"
+          trap 'xcrun simctl spawn "$device" log show --last 90s --style compact --predicate '\''process == "MondayIDHost"'\'' | tail -60 || true' ERR
           launch="$(xcrun simctl launch "$device" com.mondayid.host)"
           echo "$launch"
           pid="${launch##*: }"
           [[ "$pid" =~ ^[0-9]+$ ]]
           sleep 5
-          ps -p "$pid" -o pid=,comm= | tee "$RUNNER_TEMP/velvet-process.txt"
+          ps -ww -p "$pid" -o pid=,comm= | tee "$RUNNER_TEMP/velvet-process.txt"
           grep -F '/MondayIDHost.app/MondayIDHost' "$RUNNER_TEMP/velvet-process.txt"
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/velvet-screen.png"
           sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/velvet-screen.png"
+          xcrun simctl terminate "$device" com.mondayid.host
+      - name: Verify local state across simulator processes
+        run: |
+          bash platform/apple-host/tools/smoke_velvet.sh "${{ steps.sim.outputs.device }}" "$RUNNER_TEMP/monday-velvet-build/simulator/Build/Products/Release-iphonesimulator/MondayIDHost.app"
