@@ -87,7 +87,9 @@ function start({query,state,enabled=true,pinned='',prior=''}){
   let q=query.trim(),s=enabled?state:fresh(),direct=null,correction=null,context='',privateOnly=false;
   const remember=q.match(/^(?:запомни|поправка|remember)\s*:\s*([\s\S]+)$/iu);
   const lookup=q.match(/^(?:архив|найди в архиве|archive)\s*[: ]\s*(.*)$/iu);
-  const latest=/^(?:последняя запись|последняя строка|что я (?:просил |просила )?запомнить последним|(?:какая|покажи|назови|верни|прочитай)(?: мне)? (?:самая |самую )?(?:последн|свеж|новейш)\S* (?:запис|строк|факт|токен)\S*.*|latest (?:entry|memory|token).*)[!?.]*$/iu.test(q);
+  const latest=/^(?:последняя запись|последняя строка|последний токен|(?:что|какой токен) (?:я )?(?:записал|сохранил|был записан|был сохранен) последним|(?:what is |show )(?:the )?(?:latest|newest) (?:entry|token|memory).*|что я (?:просил |просила )?запомнить последним|(?:какая|покажи|назови|верни|прочитай)(?: мне)? (?:самая |самую )?(?:последн|свеж|новейш)\S* (?:запис|строк|факт|токен)\S*.*|latest (?:entry|memory|token).*)[!?.]*$/iu.test(q);
+  const documents=enabled&&!hello(q)&&!pause(q)?select(db.docs,q,2,1100):[];
+  const quote=documents.length&&/(?:найди|покажи|процитир|извлеки|какой код|контрольн\S*\s+код|три факта|3 факта|quote|extract|test code)/iu.test(q);
   if(remember||latest||lookup){
     privateOnly=true;
     if(!enabled)throw Error('disabled');
@@ -99,15 +101,22 @@ function start({query,state,enabled=true,pinned='',prior=''}){
       direct=s.corrections.length?s.corrections[s.corrections.length-1]:'В локальной памяти пока нет подтверждённых записей.';
     }else{
       let key=lookup[1].trim();
-      if(!key)throw Error('empty_search');
+      if(!key||key.length>512)throw Error('empty_search');
+      if(documents.length) {
+        direct=documents.map(d=>d.source+'\n'+d.body).join('\n\n');
+      } else {
       const hits=search(key,3).hits;
       direct=hits.map(h=>[h.num?'#'+h.num:'',h.title,h.branch===0?'(боковая ветка)':'',h.time.slice(0,10)].filter(Boolean).join(' ')+'\n'+h.excerpt).join('\n\n')||
         (db.rows.length?'В доступных записях совпадений нет.':'Архив к этой сборке не подключён.');
+      }
     }
   }else if(asksPDF(q))throw Error('pdf');
-  else if(enabled&&!hello(q)){
+  else if(quote){
+    privateOnly=true;
+    direct=documents.map(d=>d.source+'\n'+d.body).join('\n\n');
+  }else if(enabled&&!hello(q)){
     let paused=pause(q);
-    let docs=paused?[]:select(db.docs,q,2,440);
+    let docs=documents;
     let catalog=paused?[]:select(db.catalog,q,3,275);
     let askHistory=!paused&&/(?:помнишь|мы.{0,14}(?:делали|обсуждали)|раньше|истори[ию]|в прошл|в чате|архив|вспомни|я.{0,12}(?:писал|говорил|просил)|previous|recall)/iu.test(q);
     let past=askHistory&&terms(q).length?search(q,2,'active').hits.map(h=>({source:h.title,date:h.time.slice(0,10),quote:h.excerpt})):[];

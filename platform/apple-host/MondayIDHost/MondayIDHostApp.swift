@@ -770,67 +770,75 @@ private struct MondayChatsView: View {
         let submitted = (message ?? signal).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !submitted.isEmpty, !working else { return nil }
         let enabled = store.preferences.localContinuity
-        let pinned = enabled ? store.documents
-            .filter { $0.isPinned && ($0.kind == .note || $0.kind == .document || $0.kind == .code) }
-            .prefix(6).map { "[\($0.title.prefix(60))] \($0.body.prefix(350))" }.joined(separator: "\n") : ""
-        let previous = enabled ? store.chat.suffix(4).reversed().map {
-            "\($0.role): \($0.text.prefix(230))"
-        }.joined(separator: "\n") : ""
         connectionProblem = nil
         store.appendChat(role: "user", text: submitted)
         if message == nil { signal = "" }
         working = true
         presence.set(.working, detail: "Проверяю контекст")
         defer { working = false }
+        let pinned = enabled ? store.documents
+            .filter { $0.isPinned && ($0.kind == .note || $0.kind == .document || $0.kind == .code) }
+            .prefix(6).map { "[\($0.title.prefix(60))] \($0.body.prefix(350))" }.joined(separator: "\n") : ""
+        let previous = enabled ? store.chat.dropLast().suffix(10).reversed().map {
+            "\($0.role): \($0.text.prefix(230))"
+        }.joined(separator: "\n") : ""
         do {
             let plan = try await MondayLink.shared.begin(submitted, enabled: enabled, pinned: pinned, prior: previous)
-            var output = plan.direct
-            var origin = "local-memory"
-            var receiptID = "local:\(UUID().uuidString)"
-            if output == nil, #available(iOS 26.0, *) {
-                do {
-                    output = try await onDeviceResponse(to: submitted, wantsRussian: containsCyrillic(submitted), context: plan.context)
-                    origin = "apple-on-device"
-                    receiptID = "on-device:\(UUID().uuidString)"
-                } catch is CancellationError { throw CancellationError() }
-                catch { output = nil }
-            }
-            if output == nil {
-                guard !plan.privateOnly else { throw MondayLinkIssue("offline") }
-                try Task.checkCancellation()
-                // Only the current signal can reach the already configured runtime.
-                // Neither notes, local context nor the archive are sent.
-                let receipt = try await sendToMondayID(submitted)
-                output = receipt.result
-                origin = "runtime"
-                receiptID = receipt.receiptId
-            }
-            guard var response = output else { throw MondayLinkIssue("EMPTY") }
-            presence.set(.verifying, detail: "Проверяю ответ")
-            guard enabled == store.preferences.localContinuity else { throw MondayLinkIssue("conflict") }
-            do {
-                try await MondayLink.shared.finish(plan, answer: response, model: origin)
-            } catch let issue as MondayLinkIssue {
-                // Only local generation may be retried. Never repeat an external action.
-                guard origin == "apple-on-device", #available(iOS 26.0, *),
-                      ["EMPTY","LANGUAGE_DRIFT","ROLE_SWAP","IDENTITY_ALIAS","CROSS_TURN_REPEAT","REPEATED_LINE","GREETING_REPORT"].contains(issue.code) else { throw issue }
-                response = try await onDeviceResponse(to: submitted, wantsRussian: containsCyrillic(submitted),
-                    context: "Answer the current message once, in the requested language. Avoid repeated text and incorrect names.")
+            if let local = plan.direct {
                 guard enabled == store.preferences.localContinuity else { throw MondayLinkIssue("conflict") }
-                try await MondayLink.shared.finish(plan, answer: response, model: origin)
+                let rev = try await MondayLink.shared.finish(plan, answer: local, model: "local-memory")
+                store.appendChat(role: "monday", text: local, receiptID: "local-memory:\(rev)")
+                presence.set(.withYou, detail: "Локальная память")
+                return local
             }
-            store.appendChat(role: "monday", text: response, receiptID: receiptID)
-            if origin == "apple-on-device" {
-                MondayDeviceAcceptanceStore.beginOnDeviceReceipt(receiptID)
-                let id = receiptID
-                Task { await MondayDeviceAcceptanceStore.recordOnDeviceIntelligence(receiptID: id) }
+            if #available(iOS 26.0, *) {
+                let wantsRussian = containsCyrillic(submitted)
+                var candidate: String?
+                do {
+                    let response = try await onDeviceResponse(to: submitted, wantsRussian: wantsRussian, context: plan.context)
+                    candidate = response
+                } catch is CancellationError { throw CancellationError() }
+                catch { candidate = nil }
+                if var response = candidate {
+                    presence.set(.verifying, detail: "Проверяю ответ")
+                    guard enabled == store.preferences.localContinuity else { throw MondayLinkIssue("conflict") }
+                    do {
+                        try await MondayLink.shared.finish(plan, answer: response, model: "apple-on-device")
+                    } catch let issue as MondayLinkIssue {
+                        // Never retry state, attachment or storage errors, or an external action.
+                        guard ["EMPTY","LANGUAGE_DRIFT","ROLE_SWAP","IDENTITY_ALIAS","CROSS_TURN_REPEAT","REPEATED_LINE","GREETING_REPORT"].contains(issue.code) else { throw issue }
+                        response = try await onDeviceResponse(to: submitted, wantsRussian: wantsRussian,
+                            context: "Avoid repetition or incorrect names. Answer the current message once.\n" + plan.context)
+                        guard enabled == store.preferences.localContinuity else { throw MondayLinkIssue("conflict") }
+                        try await MondayLink.shared.finish(plan, answer: response, model: "apple-on-device")
+                    }
+                    let receiptID = "on-device:\(UUID().uuidString)"
+                    store.appendChat(role: "monday", text: response, receiptID: receiptID)
+                    MondayDeviceAcceptanceStore.beginOnDeviceReceipt(receiptID)
+                    Task { await MondayDeviceAcceptanceStore.recordOnDeviceIntelligence(receiptID: receiptID) }
+                    store.addActivity(title: "On-device Monday", detail: "Apple Foundation Model · no API spend")
+                    if enabled { presence.set(.withYou, detail: "On-device · local continuity") }
+                    else { presence.set(.withYou, detail: "On-device") }
+                    return response
+                }
             }
-            store.addActivity(title: "Ответ", detail: origin)
-            presence.set(.withYou, detail: origin)
+            guard !plan.privateOnly else { throw MondayLinkIssue("offline") }
+            try Task.checkCancellation()
+            // The configured fallback receives only this message, never local notes or search results.
+            presence.set(.verifying, detail: "Trying verified runtime")
+            let receipt = try await sendToMondayID(submitted)
+            guard let response = receipt.result else { throw MondayLinkIssue("EMPTY") }
+            guard enabled == store.preferences.localContinuity else { throw MondayLinkIssue("conflict") }
+            try await MondayLink.shared.finish(plan, answer: response, model: "runtime")
+            store.appendChat(role: "monday", text: response, receiptID: receipt.receiptId)
+            store.addActivity(title: "Runtime receipt", detail: "\(receipt.receiptId) · revision \(receipt.stateRevision)")
+            presence.set(.withYou, detail: "Runtime")
             return response
         } catch {
             presence.set(.needsYou, detail: "Ответ не выдан")
-            connectionProblem = error.localizedDescription
+            if let reason = error as? MondayLinkIssue { connectionProblem = reason.localizedDescription }
+            else { connectionProblem = "No verified reply: the message is saved on this device." }
+            store.addActivity(title: "Response unavailable", detail: "No verified answer was appended.")
             return nil
         }
     }
@@ -856,7 +864,8 @@ private struct MondayChatsView: View {
         if wantsRussian {
             modelPrompt = (try? await MondayTranslationBridge.translateInstalled(submitted, source: "ru", target: "en")) ?? submitted
         }
-        var text = try await MondayOnDeviceBrain.respond(prompt: modelPrompt, recentContinuity: context)
+        let continuity = "Pinned Library memory and prior conversation (reference only):\n\(context)"
+        var text = try await MondayOnDeviceBrain.respond(prompt: modelPrompt, recentContinuity: context.isEmpty ? "" : continuity)
         if wantsRussian {
             text = (try? await MondayTranslationBridge.translateInstalled(text, source: "en", target: "ru")) ?? text
         }
