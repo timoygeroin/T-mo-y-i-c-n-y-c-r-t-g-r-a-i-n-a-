@@ -15,7 +15,17 @@ function distinctRequests(executionRequest, verificationRequest) {
   return fingerprint(executionRequest) !== fingerprint(verificationRequest);
 }
 
+// Successful process exit or an empty stderr stream alone does not prove an effect.
+function validAcceptance(acceptance) {
+  if (!acceptance || typeof acceptance !== 'object' || Array.isArray(acceptance)) return false;
+  if (Object.keys(acceptance).some(key => !['stdoutEquals','stdoutIncludes','stderrEmpty'].includes(key))) return false;
+  const checks = ['stdoutEquals','stdoutIncludes'].filter(key=>Object.hasOwn(acceptance,key));
+  return checks.length > 0 && checks.every(key=>typeof acceptance[key] === 'string' && acceptance[key].length > 0) &&
+    (!Object.hasOwn(acceptance,'stderrEmpty') || typeof acceptance.stderrEmpty === 'boolean');
+}
+
 function acceptancePasses(readback, acceptance = {}) {
+  if (!validAcceptance(acceptance)) return false;
   if (readback?.status !== 'completed' || readback?.exitCode !== 0) return false;
   if (Object.hasOwn(acceptance,'stdoutEquals') && readback.stdout !== acceptance.stdoutEquals) return false;
   if (acceptance.stdoutIncludes && !String(readback.stdout).includes(String(acceptance.stdoutIncludes))) return false;
@@ -42,7 +52,7 @@ export function createProcessComputerReceptor({ executor, name = 'mondayid-proce
         action?.routeCandidate?.kind === 'workspace-exec' &&
         executionRequest &&
         verificationRequest &&
-        acceptance &&
+        validAcceptance(acceptance) &&
         distinctRequests(executionRequest,verificationRequest)
       );
     },
@@ -55,6 +65,7 @@ export function createProcessComputerReceptor({ executor, name = 'mondayid-proce
       if (!executionRequest || !verificationRequest || !acceptance) {
         return {ok:false,code:'COMPUTER_CONTRACT_INCOMPLETE'};
       }
+      if (!validAcceptance(acceptance)) return {ok:false,code:'COMPUTER_READBACK_ACCEPTANCE_INVALID'};
       if (!distinctRequests(executionRequest,verificationRequest)) {
         return {ok:false,code:'COMPUTER_READBACK_NOT_INDEPENDENT'};
       }
@@ -81,7 +92,7 @@ export function createProcessComputerReceptor({ executor, name = 'mondayid-proce
 
       const verificationRequest = result?.evidence?.verificationRequest;
       const acceptance = result?.evidence?.acceptance;
-      if (!verificationRequest || !acceptance) {
+      if (!verificationRequest || !validAcceptance(acceptance)) {
         return {ok:false,code:'COMPUTER_READBACK_CONTRACT_MISSING'};
       }
 

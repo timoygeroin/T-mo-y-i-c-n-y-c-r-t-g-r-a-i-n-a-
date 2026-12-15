@@ -9,7 +9,7 @@ import authorizeHandler from '../api/oauth/authorize.mjs';
 import { authorizeMcpTool, resolvePrincipal } from '../src/mcp-access.mjs';
 
 const SECRET='s'.repeat(48), APPROVAL='p'.repeat(48);
-const env={MONDAYID_OAUTH_ISSUER_SECRET:SECRET,MONDAYID_OAUTH_OWNER_APPROVAL_SECRET:APPROVAL,MONDAYID_PUBLIC_ORIGIN:'https://mondayid-host.vercel.app',MONDAYID_WORLDLINE_URL:'https://worldline.test',MONDAYID_WORLDLINE_WRITER_TOKEN:'writer-secret'};
+const env={MONDAYID_OAUTH_REDIRECT_ALLOWLIST:JSON.stringify(['https://chatgpt.com/connector/oauth/callback']),MONDAYID_OAUTH_ISSUER_SECRET:SECRET,MONDAYID_OAUTH_OWNER_APPROVAL_SECRET:APPROVAL,MONDAYID_PUBLIC_ORIGIN:'https://mondayid-host.vercel.app',MONDAYID_WORLDLINE_URL:'https://worldline.test',MONDAYID_WORLDLINE_WRITER_TOKEN:'writer-secret'};
 const verifier='v'.repeat(64);
 const mint=(config=env)=>mintAuthorizationCode({env:config,clientId:'chatgpt-connector',redirectUri:'https://chatgpt.com/connector/oauth/callback',codeChallenge:s256Challenge(verifier)});
 
@@ -101,4 +101,12 @@ test('authorization endpoint never treats GET query or bare POST as consent',asy
     assert.equal(granted.statusCode,302);
     assert.ok(granted.headers.Location.startsWith('https://chatgpt.com/connector/oauth/callback?code='));
   });
+});
+
+test('revoked redirect registration invalidates outstanding authorization code',async()=>{
+  const code=mint().code;
+  const {fetchImpl,events}=worldline();
+  const result=await redeem(code,fetchImpl,{...env,MONDAYID_OAUTH_REDIRECT_ALLOWLIST:'[]'});
+  assert.equal(result.ok,false);
+  assert.equal(events.size,0);
 });

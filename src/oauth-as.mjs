@@ -100,21 +100,16 @@ export function s256Challenge(verifier) {
 
 export function isAllowedRedirectUri(uri, env = process.env) {
   if (typeof uri !== 'string' || uri.length < 8 || uri.length > 2048) return false;
-  let allow = [];
+  // A redirect is an exact registered URI, never an origin/path prefix.
+  // Missing or malformed registration fails closed. Require HTTPS and reject
+  // credentials, fragments, backslashes and whitespace/control characters.
+  if (/[\\\s\x00-\x1f\x7f]/u.test(uri) || uri.includes('#')) return false;
   try {
-    const parsed = JSON.parse(env?.MONDAYID_OAUTH_REDIRECT_ALLOWLIST || '[]');
-    if (Array.isArray(parsed)) allow = parsed.filter((x) => typeof x === 'string');
-  } catch {
-    allow = [];
-  }
-  // ChatGPT / OpenAI connector redirects commonly used in custom MCP OAuth.
-  const defaults = [
-    'https://chatgpt.com/connector/oauth/',
-    'https://chat.openai.com/connector/oauth/'
-  ];
-  const list = allow.length > 0 ? allow : defaults;
-  // Production defaults allow HTTPS ChatGPT redirects only; localhost needs an explicit allowlist.
-  return list.some((prefix) => uri === prefix || uri.startsWith(prefix));
+    const parsedUri = new URL(uri);
+    if (parsedUri.protocol !== 'https:' || parsedUri.username || parsedUri.password || parsedUri.href !== uri) return false;
+    const allow = JSON.parse(env?.MONDAYID_OAUTH_REDIRECT_ALLOWLIST || '[]');
+    return Array.isArray(allow) && allow.includes(uri);
+  } catch { return false; }
 }
 
 export function mintAuthorizationCode({
@@ -170,7 +165,7 @@ export async function exchangeAuthorizationCode({
   const claims = verify(secret, code);
   if (!claims || claims.typ !== 'auth_code') return { ok: false, error: 'invalid_grant' };
   if (claims.client_id !== clientId) return { ok: false, error: 'invalid_grant' };
-  if (claims.redirect_uri !== redirectUri) return { ok: false, error: 'invalid_grant' };
+  if (claims.redirect_uri !== redirectUri || !isAllowedRedirectUri(redirectUri, env)) return { ok: false, error: 'invalid_grant' };
   const expected = s256Challenge(codeVerifier);
   const a = Buffer.from(expected);
   const b = Buffer.from(String(claims.code_challenge || ''));

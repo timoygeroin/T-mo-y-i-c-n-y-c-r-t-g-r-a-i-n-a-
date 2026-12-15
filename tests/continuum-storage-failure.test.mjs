@@ -36,3 +36,26 @@ test('note, task and space editors stay open when browser storage refuses the sa
  assert.match(html,/if\(!persist\(\)\)return;render\(\)/);
  assert.match(html,/const current=data\.threads\.find\(x=>x\.id===threadId\)/);
 });
+
+test('root browser surface rejects stale writes from a second tab without losing newer data',()=>{
+ const source=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+ const core=source.slice(source.indexOf('const KEY='),source.indexOf('function heading('));
+ let value=null;
+ function boot(){
+   const toast={textContent:'',classList:{add(){},remove(){}}};
+   const context=vm.createContext({
+     localStorage:{getItem(){return value},setItem(_k,v){value=v}},
+     document:{getElementById(){return toast}},clearTimeout(){},setTimeout(){return 1},render(){}
+   });
+   vm.runInContext(core,context);
+   return {toast,context};
+ }
+ const first=boot(), second=boot();
+ assert.equal(vm.runInContext("save('notes',{id:'a',title:'A',body:'first tab'},'captured')",first.context),true);
+ assert.equal(vm.runInContext("save('notes',{id:'b',title:'B',body:'stale tab'},'captured')",second.context),false);
+ assert.deepEqual(JSON.parse(value).notes.map(x=>x.id),['a']);
+ assert.match(second.toast.textContent,/reload/i);
+ const reloaded=boot();
+ assert.equal(vm.runInContext("save('notes',{id:'b',title:'B',body:'reloaded tab'},'captured')",reloaded.context),true);
+ assert.deepEqual(JSON.parse(value).notes.map(x=>x.id),['b','a']);
+});
