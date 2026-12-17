@@ -163,6 +163,8 @@ export function seedWorldlineFromSnapshot(snapshot, worldline = new Worldline())
   for (const external of chronological) {
     const local = externalEventToLocal(external);
     if (!local.id) continue;
+    // Do not let an undated historical record acquire each reader's wall-clock time.
+    if (!local.at) local.at = worldline.get(local.id)?.at || 'undated';
     const out = worldline.append(local, revision);
     if (!out.ok) return { ...out, imported, worldline };
     revision = out.revision;
@@ -173,6 +175,8 @@ export function seedWorldlineFromSnapshot(snapshot, worldline = new Worldline())
   const trusted = snapshot?.schema === TRUSTED_SCHEMA && snapshot?.trust === 'AUTHENTICATED_MACHINE_WRITER';
   const receipt = worldline.append({
     id: receiptId,
+    // Bind identity to snapshot time. Replay legacy receipts with their original timestamps.
+    at: previousReceipt?.at || snapshot?.generatedAtIso || 'undated',
     kind: 'receipt',
     subject: 'remote-worldline-snapshot',
     payload: {
