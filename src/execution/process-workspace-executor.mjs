@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
 
 function freeze(value) {
   return Object.freeze(value);
@@ -7,11 +8,21 @@ function freeze(value) {
 
 function normalizeRoot(root) {
   if (!root) throw new TypeError("workspace executor requires root");
-  return resolve(root);
+  return realpathSync(resolve(root));
 }
 
 function inside(root, candidate) {
-  return candidate === root || candidate.startsWith(`${root}${sep}`);
+  return candidate === root || candidate.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
+
+// Do not inherit tokens, SSH agent sockets, language injection flags, proxies,
+// or other ambient configuration. Explicit env overrides are host trusted.
+function minimalEnvironment(source) {
+  const out = {};
+  for (const name of ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SYSTEMROOT", "WINDIR"]) {
+    if (typeof source[name] === "string") out[name] = source[name];
+  }
+  return out;
 }
 
 export function createProcessWorkspaceExecutor({
@@ -19,10 +30,11 @@ export function createProcessWorkspaceExecutor({
   allowedCommands = ["python3", "node", "bash", "sh", "git"],
   defaultTimeoutMs = 30_000,
   maxBufferBytes = 4 * 1024 * 1024,
-  env = process.env,
+  env = minimalEnvironment(process.env),
 } = {}) {
   const workspaceRoot = normalizeRoot(root);
   const allow = new Set(allowedCommands);
+  const childEnv = Object.freeze({ ...env });
 
   function resolveCwd(cwd = ".") {
     const target = resolve(workspaceRoot, cwd);
@@ -31,7 +43,13 @@ export function createProcessWorkspaceExecutor({
       error.code = "workspace_escape_blocked";
       throw error;
     }
-    return target;
+    const physical = realpathSync(target);
+    if (!inside(workspaceRoot, physical)) {
+      const error = new Error("workspace cwd symlink escapes configured root");
+      error.code = "workspace_escape_blocked";
+      throw error;
+    }
+    return physical;
   }
 
   async function run({ command, args = [], cwd = ".", timeoutMs = defaultTimeoutMs } = {}) {
@@ -53,7 +71,7 @@ export function createProcessWorkspaceExecutor({
     return new Promise((resolveResult) => {
       execFile(command, args, {
         cwd: resolvedCwd,
-        env,
+        env: childEnv,
         encoding: "utf8",
         timeout: timeoutMs,
         maxBuffer: maxBufferBytes,
@@ -111,7 +129,7 @@ export function createWorkspaceExecutorCapability(executor) {
     id: "workless.workspace-exec",
     platform: "workless-process",
     provides: ["python.execute", "shell.execute", "workspace.execute"],
-    risk: "medium",
+    risk: "high",
     mutates: true,
     cost: 1,
     latency: 1,

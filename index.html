@@ -78,10 +78,10 @@ const SHORTCUT_MANUAL_GUIDE=[
 '6. Return to Monday → Chats and use Ask Monday; the existing x-callback-url bridge will receive the text.'
 ].join('\n');
 const blank=()=>({schema:'monday.continuum.local.v1',version:VERSION,createdAt:new Date().toISOString(),threads:[],notes:[],tasks:[],spaces:[],events:[]});
-let data;
-try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');data=valid(raw)?raw:blank();}catch{data=blank();}
+let data,persistedRaw=null;
+try{persistedRaw=localStorage.getItem(KEY);const raw=JSON.parse(persistedRaw||'null');data=valid(raw)?raw:blank();}catch{data=blank();}
 let tab='home',mode='note',activeThread=null,searchText='',editId=null,toastHandle=null;
-let persistedSnapshot=JSON.stringify(data),lastSaveOk=true;
+let persistedSnapshot=JSON.stringify(data),lastSaveOk=true,lastSaveError='';
 const $=id=>document.getElementById(id);
 const id=()=>typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():'m-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 const now=()=>new Date().toISOString();
@@ -93,22 +93,34 @@ const empty=(label)=>mk('div','empty',label);
 function valid(value){if(!value||value.schema!=='monday.continuum.local.v1'||value.version!==1||!['threads','notes','tasks','spaces','events'].every(k=>Array.isArray(value[k])))return false;const sized=k=>value[k].length<=5000&&value[k].every(x=>x&&typeof x.id==='string'&&x.id.length<200);if(!['threads','notes','tasks','spaces','events'].every(sized))return false;return value.threads.every(t=>typeof t.title==='string'&&t.title.length<500&&Array.isArray(t.messages)&&t.messages.length<=3000&&t.messages.every(m=>m&&typeof m.text==='string'&&m.text.length<=12000))&&value.notes.every(n=>typeof n.title==='string'&&typeof n.body==='string'&&n.body.length<=12000)&&value.tasks.every(t=>typeof t.title==='string'&&Array.isArray(t.checkpoints)&&t.checkpoints.length<=2000&&t.checkpoints.every(c=>c&&typeof c.title==='string'&&typeof c.done==='boolean'))&&value.spaces.every(t=>typeof t.title==='string'&&typeof t.description==='string');}
 function persist(){
   try{
+    // Detect a newer snapshot in another tab before replacing the entire local database.
+    // This guards observed stale writes; localStorage is not a cross-tab atomic CAS.
+    if(localStorage.getItem(KEY)!==persistedRaw){
+      data=JSON.parse(persistedSnapshot);
+      lastSaveOk=false;
+      lastSaveError='Not saved: another tab changed your local data. Reload this page before retrying.';
+      toast(lastSaveError);
+      return false;
+    }
     const next=JSON.stringify(data);
     localStorage.setItem(KEY,next);
+    persistedRaw=next;
     persistedSnapshot=next;
     lastSaveOk=true;
+    lastSaveError='';
     return true;
   }catch{
     // A failed browser write must never become a fictitious saved event or a lost edit on reload.
     data=JSON.parse(persistedSnapshot);
     lastSaveOk=false;
-    toast('Not saved: browser storage failed. Previous saved data was restored.');
+    lastSaveError='Not saved: browser storage failed. Previous saved data was restored.';
+    toast(lastSaveError);
     return false;
   }
 }
 function event(action,kind,objectId,detail){data.events.unshift({id:id(),at:now(),action,kind,objectId,detail:detail||'',state:'PERSISTED_LOCALLY'});data.events=data.events.slice(0,300);}
 function save(kind,object,action='created'){data[kind].unshift(object);event(action,kind,object.id,object.title);const ok=persist();render();return ok;}
-function toast(msg){if(!lastSaveOk&&/\b(saved|restored|cleared|deleted|completed)\b/i.test(msg))msg='Not saved: browser storage failed. Previous saved data was restored.';const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastHandle);toastHandle=setTimeout(()=>t.classList.remove('show'),3800);}
+function toast(msg){if(!lastSaveOk&&/\b(saved|restored|cleared|deleted|completed)\b/i.test(msg))msg=lastSaveError;const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastHandle);toastHandle=setTimeout(()=>t.classList.remove('show'),3800);}
 function heading(kicker,title,subtitle){const box=mk('section');append(box,mk('div','eyebrow',kicker),mk('h1','',title));if(subtitle)append(box,mk('p','muted',subtitle));return box}
 function section(title,caption){const bar=mk('div','sectionbar');append(bar,mk('h2','',title));if(caption)append(bar,mk('span','small muted',caption));return bar}
 function card(title,sub,right,onClick){const c=mk('div','glass card item'),g=mk('div','grow');append(g,mk('div','item-title',title),mk('div','item-sub',sub));append(c,g);if(right)append(c,right);if(onClick){c.style.cursor='pointer';c.tabIndex=0;c.setAttribute('role','button');c.addEventListener('click',onClick);c.addEventListener('keydown',e=>{if(e.key==='Enter')onClick()})}return c;}

@@ -9,6 +9,11 @@ const stable = (value) => Array.isArray(value)
 export const hash = (value) => crypto.createHash('sha256').update(stable(value)).digest('hex');
 
 const clone = value => value == null ? value : structuredClone(value);
+// Compare the semantic event, not its execution-specific ancestry. A caller
+// that omits the timestamp on retry reuses the date assigned on the first write.
+const eventDigest = ({ id, at, kind, subject, payload, evidence, epistemic, readSet, writeSet, scope }) =>
+  hash({ id, at, kind, subject, payload, evidence, epistemic,
+    readSet:[...readSet].sort(), writeSet:[...writeSet].sort(), scope });
 const list = value => Array.isArray(value) ? [...new Set(value.filter(Boolean).map(String))] : [];
 const intersects = (a, b) => {
   const right = new Set(b);
@@ -77,8 +82,8 @@ export class Worldline {
       at: event.at || new Date().toISOString(),
       kind,
       subject,
-      payload: event.payload ?? null,
-      evidence: event.evidence ?? null,
+      payload: clone(event.payload ?? null),
+      evidence: clone(event.evidence ?? null),
       epistemic: event.epistemic || 'observed',
       parents:[...parents],
       baseRevision,
@@ -86,6 +91,25 @@ export class Worldline {
       writeSet:normalizedWriteSet,
       scope:scope || event.scope || 'worldline',
       reconciliation
+    };
+  }
+
+  #duplicate(event, options = {}, { cellId = null, linear = false, checkParents = false } = {}) {
+    const revision = this.#eventRevision.get(event.id);
+    if (!revision) return null;
+    const previous = this.#revisions.get(revision).event;
+    const candidate = this.#normalize({
+      ...event,
+      at:event.at || previous.at
+    }, options);
+    if (eventDigest(candidate) !== eventDigest(previous) ||
+        (checkParents && stable(candidate.parents) !== stable(previous.parents))) {
+      return { ok:false, code:'IDEMPOTENCY_CONFLICT', eventId:event.id, revision };
+    }
+    if (cellId) this.#cellHeads.set(cellId,revision);
+    return {
+      ok:true, duplicate:true, revision:linear ? this.#revision : revision,
+      event:clone(previous), reconciliation:'IDEMPOTENT'
     };
   }
 
@@ -108,20 +132,13 @@ export class Worldline {
       reconciliation
     });
 
-    if (this.#ids.has(normalized.id)) {
-      const existingRevision = this.#eventRevision.get(normalized.id) || this.#revision;
-      if (cellId) this.#cellHeads.set(cellId, existingRevision);
-      return {
-        ok:true,
-        duplicate:true,
-        revision:existingRevision,
-        event:this.get(normalized.id),
-        reconciliation:'IDEMPOTENT'
-      };
-    }
+    const duplicate = this.#duplicate({...event, id:normalized.id},
+      { parents, baseRevision, readSet, writeSet, scope, reconciliation },
+      { cellId, checkParents:parents.length > 1 });
+    if (duplicate) return duplicate;
 
     const revision = hash({ parents, event:normalized }).slice(0, 24);
-    const stored = { ...normalized, revision };
+    const stored = clone({ ...normalized, revision });
     this.#events.push(stored);
     this.#ids.add(stored.id);
     this.#eventRevision.set(stored.id, revision);
@@ -151,7 +168,7 @@ export class Worldline {
       return { ok:false, code:'STALE_REVISION', expected:this.#revision, got:expectedRevision };
     }
     if (event?.id && this.#ids.has(event.id)) {
-      return { ok:true, duplicate:true, revision:this.#revision, event:this.get(event.id) };
+      return this.#duplicate(event,{}, {linear:true});
     }
     return this.#store(event,{
       parents:[expectedRevision],
@@ -229,15 +246,7 @@ export class Worldline {
     }
 
     if (event?.id && this.#ids.has(event.id)) {
-      const revision = this.#eventRevision.get(event.id);
-      this.#cellHeads.set(cellId, revision);
-      return {
-        ok:true,
-        duplicate:true,
-        revision,
-        event:this.get(event.id),
-        reconciliation:'IDEMPOTENT'
-      };
+      return this.#duplicate(event,{ readSet, writeSet, scope },{cellId});
     }
 
     if (base === this.#revision) {

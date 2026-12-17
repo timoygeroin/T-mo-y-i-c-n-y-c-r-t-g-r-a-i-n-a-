@@ -127,3 +127,24 @@ test('undated source cannot overwrite a timestamped newer memory correction', ()
   assert.equal(output.ok,true);
   assert.equal(output.worldline.materialize().facts['memory:active-rule'].value.rule,'dated');
 });
+
+test('replaying the exact snapshot is idempotent, including its receipt', () => {
+  const first = seedWorldlineFromSnapshot(trustedSnapshot);
+  const next = seedWorldlineFromSnapshot(trustedSnapshot,first.worldline);
+  assert.equal(first.ok,true);
+  assert.equal(next.ok,true);
+  assert.equal(next.imported,0);
+  assert.equal(next.revision,first.revision);
+  assert.equal(next.worldline.events().length,2);
+});
+
+test('a changed snapshot under the same receipt ID is rejected before local mutation', () => {
+  const first = seedWorldlineFromSnapshot(trustedSnapshot);
+  const next = seedWorldlineFromSnapshot({...trustedSnapshot,events:[
+    ...trustedSnapshot.events, {...trustedSnapshot.events[0],eventId:'unexpected'}
+  ]},first.worldline);
+  assert.equal(next.ok,false);
+  assert.equal(next.code,'IDEMPOTENCY_CONFLICT');
+  assert.equal(next.worldline.revision(),first.revision);
+  assert.equal(next.worldline.get('unexpected'),null);
+});

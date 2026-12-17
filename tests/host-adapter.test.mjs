@@ -77,3 +77,41 @@ test('host proof receptor rejects a host-shaped effect it cannot actually prove'
   assert.ok(out.pass.cycles >= 1);
   assert.equal(out.surface.state,'EXECUTION');
 });
+
+test('liveness remains compatible and does not imply dependency readiness', () => {
+  const absent = describeHost({env:{}});
+  assert.equal(absent.ok, true);
+  assert.deepEqual(absent.health, {
+    scope:'LIVENESS_ONLY',
+    liveness:'PASS',
+    readReadiness:'BLOCKED_CONFIGURATION',
+    writeReadiness:'BLOCKED_CONFIGURATION',
+    readReadinessEndpoint:'/api/boot',
+  });
+  const configured = describeHost({env:{
+    MONDAYID_WORLDLINE_URL:'https://worldline.test',
+    MONDAYID_WORLDLINE_READ_TOKEN:'fixture-reader-token',
+    MONDAYID_WORLDLINE_WRITER_TOKEN:'fixture-writer-token',
+  }});
+  assert.equal(configured.ok, true);
+  assert.equal(configured.health.readReadiness,'NOT_CHECKED');
+  assert.equal(configured.health.writeReadiness,'NOT_CHECKED');
+  assert.equal(JSON.stringify(configured).includes('fixture-reader-token'),false);
+  assert.equal(JSON.stringify(configured).includes('fixture-writer-token'),false);
+});
+
+test('missing reader or writer is distinguished from a configured but unchecked dependency', () => {
+  const readerMissing = describeHost({env:{
+    MONDAYID_WORLDLINE_URL:'https://worldline.test',
+    MONDAYID_WORLDLINE_WRITER_TOKEN:'fixture-writer-token',
+  }});
+  assert.equal(readerMissing.health.readReadiness,'BLOCKED_CONFIGURATION');
+  assert.equal(readerMissing.health.writeReadiness,'NOT_CHECKED');
+
+  const writerMissing = describeHost({env:{
+    MONDAYID_WORLDLINE_URL:'https://worldline.test',
+    MONDAYID_WORLDLINE_READ_TOKEN:'fixture-reader-token',
+  }});
+  assert.equal(writerMissing.health.readReadiness,'NOT_CHECKED');
+  assert.equal(writerMissing.health.writeReadiness,'BLOCKED_CONFIGURATION');
+});

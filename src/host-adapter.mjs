@@ -45,7 +45,18 @@ function createGeneration5HostProofReceptor({ identity, recovered }) {
 
 export function describeHost({ env = process.env } = {}) {
   return {
+    // This is liveness and configuration evidence only. No dependency I/O
+    // is performed here; preserve the legacy ok:true liveness contract.
     ok: true,
+    health: {
+      scope:'LIVENESS_ONLY',
+      liveness:'PASS',
+      readReadiness: env.MONDAYID_WORLDLINE_URL && env.MONDAYID_WORLDLINE_READ_TOKEN
+        ? 'NOT_CHECKED' : 'BLOCKED_CONFIGURATION',
+      writeReadiness: env.MONDAYID_WORLDLINE_URL && env.MONDAYID_WORLDLINE_WRITER_TOKEN
+        ? 'NOT_CHECKED' : 'BLOCKED_CONFIGURATION',
+      readReadinessEndpoint:'/api/boot'
+    },
     product: system.product,
     generation: system.generation,
     rewrite: system.rewrite === true,
