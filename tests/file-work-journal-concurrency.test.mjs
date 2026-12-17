@@ -106,3 +106,36 @@ test("writer lock survives a process crash and an old committed snapshot remains
   assert.ok(final.jobs[original]);
   assert.ok(final.jobs[recovered]);
 });
+
+for (const [label, state] of [
+  ["array jobs", { jobs: [], revision: 0 }],
+  ["null jobs", { jobs: null, revision: 0 }],
+  ["missing revision", { jobs: {} }],
+  ["string revision", { jobs: {}, revision: "2" }],
+  ["negative revision", { jobs: {}, revision: -1 }],
+  ["fractional revision", { jobs: {}, revision: 2.5 }],
+  ["unsafe revision", { jobs: {}, revision: Number.MAX_SAFE_INTEGER + 1 }],
+]) {
+  test("invalid journal must stay untouched: " + label, async t => {
+    const path = await withJournal(t);
+    const bytes = JSON.stringify({schema: "mondayid.workless-journal.v1", ...state});
+    await writeFile(path, bytes);
+    const journal = createFileWorkJournal(path);
+    await assert.rejects(journal.open({task: "synthetic"}), /invalid Workless journal schema/);
+    assert.equal(await readFile(path, "utf8"), bytes);
+    await assert.rejects(journal.snapshot(), /invalid Workless journal schema/);
+  });
+}
+
+test("last safe revision is readable and cannot overflow", async t => {
+  const path = await withJournal(t);
+  const initial = {schema: "mondayid.workless-journal.v1", jobs: {}, revision: Number.MAX_SAFE_INTEGER - 1};
+  await writeFile(path, JSON.stringify(initial));
+  const journal = createFileWorkJournal(path);
+  const id = await journal.open({task: "last"});
+  const bytes = await readFile(path, "utf8");
+  assert.equal((await journal.snapshot()).revision, Number.MAX_SAFE_INTEGER);
+  await assert.rejects(journal.append(id, {}), /revision exhausted/);
+  assert.equal(await readFile(path, "utf8"), bytes);
+  assert.deepEqual((await journal.read(id)).originalTask, {task: "last"});
+});

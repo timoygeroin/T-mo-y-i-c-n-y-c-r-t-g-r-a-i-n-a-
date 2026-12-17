@@ -59,7 +59,13 @@ export function createFileWorkJournal(path) {
   async function readState(statePath = filePath) {
     try {
       const parsed = JSON.parse(await readFile(statePath, "utf8"));
-      if (parsed?.schema !== "mondayid.workless-journal.v1" || typeof parsed.jobs !== "object") {
+      // JSON drops named properties on arrays. Accepting [] here would let
+      // open() acknowledge a job ID whose record disappears during write.
+      if (
+        parsed?.schema !== "mondayid.workless-journal.v1" ||
+        parsed.jobs === null || typeof parsed.jobs !== "object" || Array.isArray(parsed.jobs) ||
+        !Number.isSafeInteger(parsed.revision) || parsed.revision < 0
+      ) {
         throw new Error("invalid Workless journal schema");
       }
       return parsed;
@@ -100,6 +106,9 @@ export function createFileWorkJournal(path) {
   function mutate(mutator) {
     const operation = mutationQueue.then(() => withJournalLock(filePath, async (statePath) => {
       const state = await readState(statePath);
+      if (state.revision === Number.MAX_SAFE_INTEGER) {
+        throw new RangeError("Workless journal revision exhausted");
+      }
       const result = await mutator(state);
       state.revision += 1;
       await writeState(statePath, state);
